@@ -67,6 +67,11 @@ input:focus{background:#fffbe0;box-shadow:0 3px 0 var(--ink)}
 .seg button:last-child{border-right:0}
 .seg button:hover{background:#fffbe0}
 .seg button.on{background:var(--yel)}
+.newh{font-size:14px;color:var(--mut);margin:16px 0 6px}
+.flt{margin-bottom:10px}
+.lact{margin:0 0 6px}
+.tag.nw{background:var(--pink);color:#fff}
+.tag{background:#fff}
 .hint{margin-top:8px;font-size:14px;color:var(--mut);min-height:20px}
 .new{margin-top:14px;padding:12px;border:2px dashed var(--ink);border-radius:10px;background:#fff7c2;word-break:break-all;white-space:pre-line}
 .lh{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
@@ -134,12 +139,17 @@ input:focus{background:#fffbe0;box-shadow:0 3px 0 var(--ink)}
           <div class="hint" id="hint"></div></div>
         <div class="fld"><label>จำนวนคีย์ที่จะสร้าง</label><input id="count" type="number" min="1" max="100" value="1"></div>
         <button class="btn" id="make" style="width:100%">สร้างคีย์</button>
-        <div id="new" class="new hide"></div>
-        <button class="btn g sm hide" id="copyall" style="margin-top:12px">คัดลอกทั้งหมด</button>
+        <div id="newwrap" class="hide">
+          <div class="newh">คีย์ที่สร้างล่าสุด (ภายใน 10 นาที)</div>
+          <div id="new" class="new" style="margin-top:0"></div>
+          <button class="btn g sm" id="copyall" style="margin-top:12px">คัดลอกทั้งหมด</button>
+        </div>
       </div>
 
       <div class="card">
-        <div class="lh"><h3>รายการคีย์</h3><input id="q" placeholder="ค้นหาคีย์"></div>
+        <div class="lh"><h3>รายการคีย์ <span id="cnt"></span></h3><input id="q" placeholder="ค้นหาคีย์"></div>
+        <div class="seg flt" id="flt"><button data-f="all" class="on">ทั้งหมด</button><button data-f="new">ยังไม่ใช้</button><button data-f="act">ใช้งานอยู่</button><button data-f="exp">หมดอายุ</button></div>
+        <div class="lact"><button class="btn g sm" id="copyshown">คัดลอกที่แสดงทั้งหมด</button></div>
         <div id="list"></div>
       </div>
     </div>
@@ -191,7 +201,8 @@ const api = async (path, body) => {
   return demoApi(path, body || {});
 };
 
-let KEYS = [], NOW = Date.now(), lastNew = [], DAYS = 30, DEV = 1;
+let KEYS = [], NOW = Date.now(), DAYS = 30, DEV = 1, FILTER = "all", SHOWN = [], RECENT = [];
+const fmt = t => new Date(t).toLocaleString("th-TH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 async function login() {
   $("lbtn").disabled = true; $("lerr").textContent = "";
@@ -209,9 +220,9 @@ async function load() {
   try { const { data } = await api("/api/keys"); KEYS = data.keys; NOW = data.now; render(); } catch {}
 }
 function status(k) {
-  if (k.expires && k.expires < NOW) return ["หมดอายุ", "t-bad"];
-  if (!k.lastUsed && !(k.hwids || []).length) return ["ยังไม่ใช้", "t-wait"];
-  return ["ใช้งานอยู่", "t-ok"];
+  if (k.expires && k.expires < NOW) return ["หมดอายุ", "t-bad", "exp"];
+  if (!k.lastUsed && !(k.hwids || []).length) return ["ยังไม่ใช้", "t-wait", "new"];
+  return ["ใช้งานอยู่", "t-ok", "act"];
 }
 function left(k) {
   if (!k.expires) return k.durationDays > 0 ? `ยังไม่เริ่มนับ (${k.durationDays} วัน)` : "ถาวร";
@@ -224,18 +235,23 @@ function render() {
   const active = KEYS.filter(k => !k.expires || k.expires >= NOW).length;
   $("s1").textContent = KEYS.length; $("s2").textContent = active; $("s3").textContent = KEYS.length - active;
   const q = $("q").value.trim().toLowerCase();
-  const rows = KEYS.filter(k => !q || k.key.toLowerCase().includes(q));
+  const rows = KEYS.filter(k => (!q || k.key.toLowerCase().includes(q)) && (FILTER === "all" || status(k)[2] === FILTER));
+  SHOWN = rows.map(k => k.key);
+  $("cnt").textContent = `(${rows.length}/${KEYS.length})`;
+  RECENT = KEYS.filter(k => NOW - k.created < 600000).map(k => k.key);
+  $("newwrap").classList.toggle("hide", !RECENT.length);
+  $("new").textContent = RECENT.join("\n");
   $("list").innerHTML = rows.length ? rows.map(k => {
-    const [t, c] = status(k), kk = esc(k.key);
+    const [t, c] = status(k), kk = esc(k.key), isNew = NOW - k.created < 600000;
     return `<div class="item"><code>${kk}</code>
-      <div class="chips"><span class="tag ${c}">${t}</span><span class="tag chip y">${devText(k)}</span><span class="tag chip">${left(k)}</span></div>
+      <div class="chips">${isNew ? '<span class="tag nw">ใหม่</span>' : ""}<span class="tag ${c}">${t}</span><span class="tag chip y">${devText(k)}</span><span class="tag chip">${left(k)}</span><span class="tag">สร้าง ${fmt(k.created)}</span></div>
       <div class="acts">
         <button class="btn g sm" data-a="copy" data-k="${kk}">คัดลอก</button>
         <button class="btn g sm" data-a="dev" data-k="${kk}">ปรับจำนวนเครื่อง</button>
         <button class="btn g sm" data-a="reset" data-k="${kk}">รีเซ็ตเครื่อง</button>
         <button class="btn g sm" data-a="del" data-k="${kk}" style="color:var(--bad)">ลบ</button>
       </div></div>`;
-  }).join("") : `<div class="empty">ยังไม่มีคีย์ เริ่มสร้างคีย์แรกได้เลย</div>`;
+  }).join("") : `<div class="empty">${KEYS.length ? "ไม่พบคีย์ที่ตรงกับตัวกรอง" : "ยังไม่มีคีย์ เริ่มสร้างคีย์แรกได้เลย"}</div>`;
 }
 $("q").oninput = render;
 $("list").onclick = async e => {
@@ -265,12 +281,14 @@ $("make").onclick = async () => {
   const { data } = await api("/api/keys/create", { days: DAYS, devices: DEV, count: $("count").value });
   $("make").disabled = false;
   if (!data.keys) return toast("สร้างคีย์ไม่สำเร็จ");
-  lastNew = data.keys;
-  $("new").textContent = lastNew.join("\n");
-  $("new").classList.remove("hide"); $("copyall").classList.remove("hide");
-  toast(`สร้างแล้ว ${lastNew.length} คีย์`); load();
+  toast(`สร้างแล้ว ${data.keys.length} คีย์`);
+  FILTER = "all"; syncFlt(); await load();
 };
-$("copyall").onclick = () => copy(lastNew.join("\n"));
+const syncFlt = () => [...$("flt").children].forEach(x => x.classList.toggle("on", x.dataset.f === FILTER));
+$("flt").onclick = e => { const b = e.target.closest("button"); if (!b) return; FILTER = b.dataset.f; syncFlt(); render(); };
+$("copyall").onclick = () => copy(RECENT.join("\n"));
+$("copyshown").onclick = () => copy(SHOWN.join("\n"));
+setInterval(() => { if (!$("dash").classList.contains("hide")) load(); }, 20000);
 
 api("/api/keys").then(({ ok, data }) => { if (ok && data.keys) { show(true); KEYS = data.keys; NOW = data.now; render(); } }).catch(() => {});
 </script>
