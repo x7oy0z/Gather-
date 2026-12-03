@@ -51,6 +51,8 @@ input:focus{background:#fffbe0;box-shadow:0 3px 0 var(--ink)}
 .brand{display:flex;align-items:center;gap:12px}
 .brand b{font-size:24px;font-weight:400;display:block;line-height:1.1}
 .brand small{color:var(--mut);font-size:14px}
+#db{border:2px solid var(--ink);border-radius:10px;padding:10px 14px;font-size:14px;margin-bottom:18px}
+#db.ok{background:#b9f0d2}#db.bad{background:#ffc2cc}
 #demo{background:#fff4c2;border:2px dashed var(--ink);border-radius:10px;padding:10px 14px;font-size:14px;margin-bottom:18px}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:20px}
 .stat{border:2px solid var(--ink);border-radius:14px;padding:14px 16px;box-shadow:0 4px 0 var(--ink);display:flex;align-items:center;gap:12px}
@@ -116,6 +118,7 @@ input:focus{background:#fffbe0;box-shadow:0 3px 0 var(--ink)}
       <div class="brand"><img src="/logo.jpg" width="44" height="44" alt="Kai Hub" style="border-radius:22%;border:2px solid #1d1d1f"><div><b>Kai Hub</b><small>ระบบจัดการคีย์</small></div></div>
       <button class="btn g sm" id="out">ออกจากระบบ</button>
     </div>
+    <div id="db" class="hide"></div>
     <div id="demo" class="hide">โหมดตัวอย่าง: ข้อมูลในหน้านี้เป็นข้อมูลจำลอง ไม่ได้เชื่อมกับเซิร์ฟเวอร์ (รัน server.js เพื่อใช้งานจริง)</div>
 
     <div class="stats">
@@ -165,7 +168,7 @@ const show = on => { $("login").classList.toggle("hide", on); $("dash").classLis
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 /* ---- เรียก API (ถ้าไม่มีเซิร์ฟเวอร์ จะเข้าโหมดตัวอย่างอัตโนมัติ) ---- */
-let DEMO = false, demoAuthed = false;
+let DEMO = false, BACKEND = false, demoAuthed = false;
 const demoDB = {};
 const rnd = () => Array.from({ length: 4 }, () => Array.from(crypto.getRandomValues(new Uint8Array(4)), b => String.fromCharCode(97 + b % 26)).join("")).join("-");
 function demoApi(path, b) {
@@ -190,10 +193,12 @@ const api = async (path, body) => {
         method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
       });
       if (!(r.headers.get("content-type") || "").includes("json")) throw new Error("nobackend");
+      BACKEND = true;
       if (r.status === 401 && path !== "/api/login") { show(false); throw new Error("401"); }
       return { ok: r.ok, data: await r.json() };
     } catch (e) {
       if (e.message === "401") throw e;
+      if (BACKEND) throw new Error("offline");   // เคยเชื่อมเซิร์ฟเวอร์ได้แล้ว ห้ามสลับเป็นโหมดตัวอย่าง
       DEMO = true;
     }
   }
@@ -204,20 +209,35 @@ const api = async (path, body) => {
 let KEYS = [], NOW = Date.now(), DAYS = 30, DEV = 1, FILTER = "all", SHOWN = [], RECENT = [];
 const fmt = t => new Date(t).toLocaleString("th-TH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
+async function checkDb() {
+  const el = $("db");
+  el.classList.remove("hide", "ok", "bad");
+  if (DEMO) { el.classList.add("bad"); el.textContent = "⚠️ ยังไม่ได้เชื่อมเซิร์ฟเวอร์: คีย์ที่สร้างตอนนี้ไม่ถูกบันทึก จะหายเมื่อรีเฟรช และใช้ในเกมไม่ได้"; return; }
+  try {
+    const d = await (await fetch("/api/health")).json();
+    if (d.redis === "ok") { el.classList.add("ok"); el.textContent = "✅ ฐานข้อมูลพร้อม: คีย์ถูกบันทึกถาวร"; }
+    else { el.classList.add("bad"); el.textContent = "⚠️ บันทึกคีย์ไม่ได้: " + (d.reason || "หลังบ้านเป็นเวอร์ชันเก่า ให้อัปเดต api/index.js"); }
+  } catch (e) { el.classList.add("bad"); el.textContent = "⚠️ เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ในตอนนี้"; }
+}
+
 async function login() {
   $("lbtn").disabled = true; $("lerr").textContent = "";
   const { ok, data } = await api("/api/login", { user: $("u").value.trim(), pass: $("pw").value, pin: $("pin").value.trim() });
   $("lbtn").disabled = false;
   if (!ok) { $("lerr").textContent = data.error || "เข้าสู่ระบบไม่สำเร็จ"; return; }
   $("pw").value = ""; $("pin").value = "";
-  show(true); load();
+  show(true); load(); checkDb();
 }
 ["u","pw","pin"].forEach(id => $(id).addEventListener("keydown", e => e.key === "Enter" && login()));
 $("lbtn").onclick = login;
 $("out").onclick = async () => { await api("/api/logout", {}); show(false); };
 
 async function load() {
-  try { const { data } = await api("/api/keys"); KEYS = data.keys; NOW = data.now; render(); } catch {}
+  try {
+    const { data } = await api("/api/keys");
+    if (!data.keys) { $("demo").textContent = "เซิร์ฟเวอร์ตอบกลับผิดพลาด: " + (data.error || "ไม่ทราบสาเหตุ"); $("demo").classList.remove("hide"); return; }
+    KEYS = data.keys; NOW = data.now; render();
+  } catch (e) { if (e.message === "offline") toast("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ จะลองใหม่"); }
 }
 function status(k) {
   if (k.expires && k.expires < NOW) return ["หมดอายุ", "t-bad", "exp"];
@@ -278,11 +298,13 @@ $("hint").textContent = hintFor(DEV);
 
 $("make").onclick = async () => {
   $("make").disabled = true;
-  const { data } = await api("/api/keys/create", { days: DAYS, devices: DEV, count: $("count").value });
-  $("make").disabled = false;
-  if (!data.keys) return toast("สร้างคีย์ไม่สำเร็จ");
-  toast(`สร้างแล้ว ${data.keys.length} คีย์`);
-  FILTER = "all"; syncFlt(); await load();
+  try {
+    const { data } = await api("/api/keys/create", { days: DAYS, devices: DEV, count: $("count").value });
+    if (!data.keys) return toast(data.error || "สร้างคีย์ไม่สำเร็จ");
+    toast(`สร้างแล้ว ${data.keys.length} คีย์`);
+    FILTER = "all"; syncFlt(); await load();
+  } catch (e) { toast("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"); }
+  finally { $("make").disabled = false; }
 };
 const syncFlt = () => [...$("flt").children].forEach(x => x.classList.toggle("on", x.dataset.f === FILTER));
 $("flt").onclick = e => { const b = e.target.closest("button"); if (!b) return; FILTER = b.dataset.f; syncFlt(); render(); };
@@ -290,7 +312,8 @@ $("copyall").onclick = () => copy(RECENT.join("\n"));
 $("copyshown").onclick = () => copy(SHOWN.join("\n"));
 setInterval(() => { if (!$("dash").classList.contains("hide")) load(); }, 20000);
 
-api("/api/keys").then(({ ok, data }) => { if (ok && data.keys) { show(true); KEYS = data.keys; NOW = data.now; render(); } }).catch(() => {});
+api("/api/keys").then(({ ok, data }) => { if (ok && data.keys) { show(true); KEYS = data.keys; NOW = data.now; render(); checkDb(); } }).catch(() => {});
+setInterval(() => { if (!$("dash").classList.contains("hide")) checkDb(); }, 60000);
 </script>
 </body>
 </html>
