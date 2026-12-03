@@ -71,7 +71,7 @@ input:focus{background:#fffbe0;box-shadow:0 3px 0 var(--ink)}
 .seg button.on{background:var(--yel)}
 .newh{font-size:14px;color:var(--mut);margin:16px 0 6px}
 .flt{margin-bottom:10px}
-.lact{margin:0 0 6px}
+.lact{margin:0 0 6px;display:flex;gap:8px;flex-wrap:wrap}
 .tag.nw{background:var(--pink);color:#fff}
 .tag{background:#fff}
 .hint{margin-top:8px;font-size:14px;color:var(--mut);min-height:20px}
@@ -141,7 +141,7 @@ input:focus{background:#fffbe0;box-shadow:0 3px 0 var(--ink)}
           </div>
           <div class="hint" id="hint"></div></div>
         <div class="fld"><label>จำนวนคีย์ที่จะสร้าง</label><input id="count" type="number" min="1" max="100" value="1"></div>
-        <button class="btn" id="make" style="width:100%">สร้างคีย์</button>
+        <button class="btn" id="make" style="width:100%" disabled>สร้างคีย์</button>
         <div id="newwrap" class="hide">
           <div class="newh">คีย์ที่สร้างล่าสุด (ภายใน 10 นาที)</div>
           <div id="new" class="new" style="margin-top:0"></div>
@@ -152,7 +152,7 @@ input:focus{background:#fffbe0;box-shadow:0 3px 0 var(--ink)}
       <div class="card">
         <div class="lh"><h3>รายการคีย์ <span id="cnt"></span></h3><input id="q" placeholder="ค้นหาคีย์"></div>
         <div class="seg flt" id="flt"><button data-f="all" class="on">ทั้งหมด</button><button data-f="new">ยังไม่ใช้</button><button data-f="act">ใช้งานอยู่</button><button data-f="exp">หมดอายุ</button></div>
-        <div class="lact"><button class="btn g sm" id="copyshown">คัดลอกที่แสดงทั้งหมด</button></div>
+        <div class="lact"><button class="btn g sm" id="copyshown">คัดลอกที่แสดงทั้งหมด</button><button class="btn g sm" id="backup">สำรองข้อมูล</button><button class="btn g sm" id="restore">กู้คืนจากไฟล์</button><input type="file" id="file" accept=".json,application/json" class="hide"></div>
         <div id="list"></div>
       </div>
     </div>
@@ -194,7 +194,10 @@ const api = async (path, body) => {
       });
       if (!(r.headers.get("content-type") || "").includes("json")) throw new Error("nobackend");
       BACKEND = true;
-      if (r.status === 401 && path !== "/api/login") { show(false); throw new Error("401"); }
+      if (r.status === 401 && path !== "/api/login") {
+        if (!$("dash").classList.contains("hide")) toast("หมดเวลาเข้าสู่ระบบ กรุณาเข้าใหม่");
+        show(false); throw new Error("401");
+      }
       return { ok: r.ok, data: await r.json() };
     } catch (e) {
       if (e.message === "401") throw e;
@@ -206,18 +209,23 @@ const api = async (path, body) => {
   return demoApi(path, body || {});
 };
 
+let DBOK = false;
 let KEYS = [], NOW = Date.now(), DAYS = 30, DEV = 1, FILTER = "all", SHOWN = [], RECENT = [];
 const fmt = t => new Date(t).toLocaleString("th-TH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 async function checkDb() {
   const el = $("db");
   el.classList.remove("hide", "ok", "bad");
-  if (DEMO) { el.classList.add("bad"); el.textContent = "⚠️ ยังไม่ได้เชื่อมเซิร์ฟเวอร์: คีย์ที่สร้างตอนนี้ไม่ถูกบันทึก จะหายเมื่อรีเฟรช และใช้ในเกมไม่ได้"; return; }
-  try {
-    const d = await (await fetch("/api/health")).json();
-    if (d.redis === "ok") { el.classList.add("ok"); el.textContent = "✅ ฐานข้อมูลพร้อม: คีย์ถูกบันทึกถาวร"; }
-    else { el.classList.add("bad"); el.textContent = "⚠️ บันทึกคีย์ไม่ได้: " + (d.reason || "หลังบ้านเป็นเวอร์ชันเก่า ให้อัปเดต api/index.js"); }
-  } catch (e) { el.classList.add("bad"); el.textContent = "⚠️ เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ในตอนนี้"; }
+  DBOK = false;
+  if (DEMO) { el.classList.add("bad"); el.textContent = "⚠️ ยังไม่ได้เชื่อมเซิร์ฟเวอร์: ปิดการสร้างคีย์ไว้ เพื่อไม่ให้ได้คีย์ที่ไม่ถูกบันทึกและใช้ในเกมไม่ได้ (ต้องมีโฟลเดอร์ api/ ใน repo)"; }
+  else {
+    try {
+      const d = await (await fetch("/api/health")).json();
+      if (d.redis === "ok") { DBOK = true; el.classList.add("ok"); el.textContent = "✅ ฐานข้อมูลพร้อม: คีย์ถูกบันทึกถาวร จะหายเมื่อกดลบเท่านั้น"; }
+      else { el.classList.add("bad"); el.textContent = "⚠️ บันทึกคีย์ไม่ได้ (ปิดการสร้างคีย์ไว้): " + (d.reason || "หลังบ้านเป็นเวอร์ชันเก่า ให้อัปเดต api/index.js"); }
+    } catch (e) { el.classList.add("bad"); el.textContent = "⚠️ เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ในตอนนี้ (ปิดการสร้างคีย์ไว้)"; }
+  }
+  $("make").disabled = !DBOK;
 }
 
 async function login() {
@@ -304,16 +312,37 @@ $("make").onclick = async () => {
     toast(`สร้างแล้ว ${data.keys.length} คีย์`);
     FILTER = "all"; syncFlt(); await load();
   } catch (e) { toast("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"); }
-  finally { $("make").disabled = false; }
+  finally { $("make").disabled = !DBOK; }
 };
 const syncFlt = () => [...$("flt").children].forEach(x => x.classList.toggle("on", x.dataset.f === FILTER));
 $("flt").onclick = e => { const b = e.target.closest("button"); if (!b) return; FILTER = b.dataset.f; syncFlt(); render(); };
+$("backup").onclick = () => {
+  const blob = new Blob([JSON.stringify({ app: "kaihub", exported: Date.now(), keys: KEYS }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = "kaihub-backup-" + new Date().toISOString().slice(0, 10) + ".json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`สำรอง ${KEYS.length} คีย์แล้ว`);
+};
+$("restore").onclick = () => $("file").click();
+$("file").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    const keys = Array.isArray(j) ? j : j.keys;
+    if (!Array.isArray(keys) || !keys.length) return toast("ไฟล์ไม่ถูกต้อง");
+    if (!confirm(`กู้คืน ${keys.length} คีย์ใช่ไหม? (คีย์ที่ซ้ำกันจะถูกเขียนทับ)`)) return;
+    const { data } = await api("/api/keys/import", { keys });
+    toast(data.imported != null ? `กู้คืนแล้ว ${data.imported} คีย์` : (data.error || "กู้คืนไม่สำเร็จ"));
+    load();
+  } catch (err) { toast("อ่านไฟล์ไม่ได้"); }
+};
 $("copyall").onclick = () => copy(RECENT.join("\n"));
 $("copyshown").onclick = () => copy(SHOWN.join("\n"));
-setInterval(() => { if (!$("dash").classList.contains("hide")) load(); }, 20000);
+const live = () => document.visibilityState === "visible" && !$("dash").classList.contains("hide");
+setInterval(() => { if (live()) load(); }, 60000);
 
 api("/api/keys").then(({ ok, data }) => { if (ok && data.keys) { show(true); KEYS = data.keys; NOW = data.now; render(); checkDb(); } }).catch(() => {});
-setInterval(() => { if (!$("dash").classList.contains("hide")) checkDb(); }, 60000);
+setInterval(() => { if (live()) checkDb(); }, 300000);
 </script>
 </body>
 </html>
