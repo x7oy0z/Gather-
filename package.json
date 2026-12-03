@@ -1,9 +1,7 @@
 {
   "name": "kai-hub-keys",
   "version": "1.0.0",
-  "description": "Kai Hub key system",
-  "main": "server.js",
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=18" },
-  "private": true
+  "private": true,
+  "scripts": { "start": "node node-server.js" },
+  "engines": { "node": ">=18" }
 }
