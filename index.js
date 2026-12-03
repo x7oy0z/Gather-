@@ -26,6 +26,11 @@ const safeEq = (a, b) => crypto.timingSafeEqual(hash(a), hash(b));
 
 // เซสชันแบบไม่เก็บสถานะ (ลงลายเซ็นในคุกกี้)
 const sign = (s) => crypto.createHmac("sha256", C.SESSION_SECRET + C.ADMIN_PASS + C.ADMIN_PIN).update(s).digest("hex");
+const SESSION_MS = 30 * 86400e3;   // จำการเข้าสู่ระบบ 30 วัน (ต่ออายุให้เองทุกครั้งที่ใช้งาน)
+const sessionCookie = (now, secure) => {
+  const exp = String(now + SESSION_MS);
+  return `sid=${exp}.${sign(exp)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${secure}`;
+};
 const cookies = (req) => Object.fromEntries((req.headers.cookie || "").split(";").map(c => c.trim().split("=")).filter(c => c[0]));
 const validSession = (req) => {
   const [exp, sig] = (cookies(req).sid || "").split(".");
@@ -124,8 +129,7 @@ module.exports = async (req, res) => {
         return send(res, 401, { error: "ชื่อผู้ใช้ รหัสผ่าน หรือ PIN ไม่ถูกต้อง" });
       }
       await redis(["DEL", fk]);
-      const exp = String(now + 12 * 3600e3);
-      return send(res, 200, { ok: true }, { "Set-Cookie": `sid=${exp}.${sign(exp)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}` });
+      return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie(now, secure) });
     }
     if (req.method === "POST" && route === "logout") {
       return send(res, 200, { ok: true }, { "Set-Cookie": `sid=; Path=/; Max-Age=0${secure}` });
@@ -133,6 +137,7 @@ module.exports = async (req, res) => {
 
     // ---------- แอดมิน ----------
     if (!validSession(req)) return send(res, 401, { error: "unauthorized" });
+    res.setHeader("Set-Cookie", sessionCookie(now, secure));   // ต่ออายุการเข้าสู่ระบบทุกครั้งที่ใช้งาน
 
     if (req.method === "GET" && route === "keys") {
       const flat = (await redis(["HGETALL", HKEY])) || [];
@@ -153,6 +158,8 @@ module.exports = async (req, res) => {
         args.push(key, JSON.stringify({ created: now, durationDays: days, expires: null, activatedAt: null, maxDevices: devices, hwids: [], lastUsed: null }));
       }
       await redis(args);
+      const back = await redis(["HMGET", HKEY, ...out]);   // อ่านกลับมายืนยันว่าบันทึกจริง
+      if (!Array.isArray(back) || back.some(v => !v)) return send(res, 500, { error: "บันทึกคีย์ลงฐานข้อมูลไม่สำเร็จ ลองใหม่อีกครั้ง" });
       return send(res, 200, { keys: out });
     }
     if (req.method === "POST" && route === "keys/delete") {
@@ -168,6 +175,24 @@ module.exports = async (req, res) => {
         await putKey(String(b.key), k);
       }
       return send(res, 200, { ok: true });
+    }
+
+    if (req.method === "POST" && route === "keys/import") {   // กู้คืนจากไฟล์สำรอง
+      const b = await readBody(req);
+      const items = Array.isArray(b.keys) ? b.keys.slice(0, 5000) : [];
+      const num = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+      const pairs = [];
+      for (const r of items) {
+        const key = String((r && r.key) || "").trim().toLowerCase();
+        if (!/^[a-z0-9-]{4,64}$/.test(key)) continue;
+        pairs.push(key, JSON.stringify({
+          created: num(r.created) || now, durationDays: Math.max(parseInt(r.durationDays) || 0, 0),
+          expires: num(r.expires), activatedAt: num(r.activatedAt), maxDevices: clampDev(r.maxDevices, 1),
+          hwids: Array.isArray(r.hwids) ? r.hwids.map(x => String(x).slice(0, 200)).slice(0, 1000) : [], lastUsed: num(r.lastUsed),
+        }));
+      }
+      for (let i = 0; i < pairs.length; i += 200) await redis(["HSET", HKEY, ...pairs.slice(i, i + 200)]);
+      return send(res, 200, { imported: pairs.length / 2 });
     }
 
     send(res, 404, { error: "not found" });
